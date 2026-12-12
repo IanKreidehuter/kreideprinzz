@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two-person chat</title>
+<style>
+:root {
+  --bg: #f3f5f4; --surface: #fff; --ink: #17201e; --muted: #667471; --line: #dde3e1;
+  --mine: #0f6b5c; --mine-ink: #fff; --theirs: #e6ebe9; --ok: #1f9d6b; --warn: #c2790f; --bad: #b3372b;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1514; --surface: #172120; --ink: #e8efed; --muted: #8a9b97; --line: #26332f;
+    --mine: #2f9c88; --mine-ink: #04201b; --theirs: #223130; --ok: #3dc08a; --warn: #e0a03c; --bad: #e5776b;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: 0 max(16px, env(safe-area-inset-left)) 0 max(16px, env(safe-area-inset-right));
+}
+.app { height: 100%; max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-block: 12px; min-height: 0; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+.status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; min-width: 0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); flex: none; }
+.dot.on { background: var(--ok); }
+.dot.off { background: var(--bad); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.start { display: flex; flex-direction: column; gap: 14px; margin: auto 0; }
+.start h2 { margin: 0 0 4px; font-size: 16px; }
+.start p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.row { display: flex; gap: 8px; }
+input, textarea {
+  font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px 12px; width: 100%; min-width: 0;
+}
+textarea { resize: none; max-height: 120px; }
+input:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--mine); outline-offset: 2px; }
+button {
+  font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 10px 18px;
+  background: var(--mine); color: var(--mine-ink); cursor: pointer; flex: none;
+}
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.quiet { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 6px 12px; font-weight: 500; font-size: 13px; }
+.code { font-size: 28px; font-weight: 700; letter-spacing: .15em; font-variant-numeric: tabular-nums; }
+.invite { display: flex; flex-direction: column; gap: 8px; }
+.invite .row { align-items: center; flex-wrap: wrap; }
+.log { flex: 1; min-height: 0; overflow-y: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 82%; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.msg.me { align-self: flex-end; align-items: flex-end; }
+.msg.them { align-self: flex-start; align-items: flex-start; }
+.bubble { padding: 8px 12px; border-radius: 16px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.me .bubble { background: var(--mine); color: var(--mine-ink); border-bottom-right-radius: 5px; }
+.them .bubble { background: var(--theirs); border-bottom-left-radius: 5px; }
+.meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.note { align-self: center; font-size: 12px; color: var(--muted); text-align: center; }
+.typing { min-height: 18px; font-size: 13px; color: var(--muted); padding-left: 4px; }
+form.compose { display: flex; gap: 8px; align-items: flex-end; }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: env(safe-area-inset-bottom); }
+.foot span { font-size: 12px; color: var(--muted); }
+.err { color: var(--bad); font-size: 13px; min-height: 18px; margin: 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Two-person chat</h1>
+    <div class="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
+  </header>
+
+  <!-- Start screen -->
+  <div id="startView" class="start">
+    <div class="card">
+      <label for="nick"><strong>Your nickname</strong></label>
+      <div style="height:8px"></div>
+      <input id="nick" type="text" maxlength="20" placeholder="e.g. Sam" autocomplete="nickname">
+    </div>
+    <div class="card">
+      <h2>Start a chat</h2>
+      <p>You get a code and a link to send to the other person.</p>
+      <button id="hostBtn" type="button">Create room</button>
+    </div>
+    <div class="card">
+      <h2>Join a chat</h2>
+      <p>Enter the code the other person gave you.</p>
+      <div class="row">
+        <input id="joinCode" type="text" maxlength="6" placeholder="Code" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase">
+        <button id="joinBtn" type="button">Join</button>
+      </div>
+    </div>
+    <p class="err" id="startErr" role="alert"></p>
+  </div>
+
+  <!-- Chat screen -->
+  <div id="chatView" hidden style="display:none;flex:1;flex-direction:column;gap:12px;min-height:0">
+    <div class="card invite" id="invite">
+      <div>Room code</div>
+      <div class="code" id="codeText"></div>
+      <div class="row">
+        <button type="button" class="quiet" id="copyLink">Copy invite link</button>
+        <span class="meta" id="copyNote"></span>
+      </div>
+    </div>
+    <div class="log" id="log" aria-live="polite"></div>
+    <div class="typing" id="typing"></div>
+    <form class="compose" id="composer" autocomplete="off">
+      <textarea id="text" rows="1" maxlength="1000" placeholder="Waiting for the other person…" aria-label="Message" disabled></textarea>
+      <button type="submit" id="send" disabled>Send</button>
+    </form>
+    <div class="foot">
+      <span>Temporary: nothing is saved.</span>
+      <button type="button" class="quiet" id="leave">Leave</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var PREFIX = "twochat-v1-";
+  var ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+  var peer = null, conn = null, isHost = false, code = "", myName = "", theirName = "Guest", typingTimer = null;
+
+  function clean(s, n) {
+    return String(s == null ? "" : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f​-‏‪-‮⁠-⁯﻿]/g, "").trim().slice(0, n);
+  }
+  function stamp(t) { return new Date(typeof t === "number" ? t : Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function makeCode() {
+    var s = "", a = new Uint8Array(6);
+    crypto.getRandomValues(a);
+    for (var i = 0; i < 6; i++) s += ALPHABET[a[i] % ALPHABET.length];
+    return s;
+  }
+  function setStatus(text, kind) {
+    $("statusText").textContent = text;
+    $("dot").className = "dot" + (kind ? " " + kind : "");
+  }
+  function showErr(s) { $("startErr").textContent = s || ""; }
+
+  var log = $("log");
+  function addNote(s) {
+    var n = document.createElement("div"); n.className = "note"; n.textContent = s;
+    log.appendChild(n); log.scrollTop = log.scrollHeight;
+  }
+  function addMessage(mine, name, text, t) {
+    var w = document.createElement("div"); w.className = "msg " + (mine ? "me" : "them");
+    var b = document.createElement("div"); b.className = "bubble"; b.textContent = text;
+    var m = document.createElement("div"); m.className = "meta"; m.textContent = (mine ? "You" : name) + " · " + stamp(t);
+    w.appendChild(b); w.appendChild(m); log.appendChild(w); log.scrollTop = log.scrollHeight;
+  }
+  function refreshControls() {
+    var open = !!(conn && conn.open);
+    $("text").disabled = !open;
+    $("send").disabled = !open || !$("text").value.trim();
+    $("text").placeholder = open ? "Type a message" : "Waiting for the other person…";
+  }
+
+  function showChat() {
+    $("startView").style.display = "none";
+    var v = $("chatView"); v.hidden = false; v.style.display = "flex";
+    $("codeText").textContent = code;
+    $("invite").style.display = isHost ? "" : "none";
+  }
+  function showStart() {
+    $("chatView").style.display = "none";
+    $("startView").style.display = "";
+    log.innerHTML = ""; $("typing").textContent = "";
+    setStatus("Not connected");
+  }
+
+  function wire(c) {
+    conn = c;
+    c.on("open", function () {
+      c.send({ type: "hello", name: myName });
+      setStatus("Connected", "on");
+      $("invite").style.display = "none";
+      refreshControls();
+    });
+    c.on("data", function (d) {
+      if (!d || typeof d !== "object") return;
+      if (d.type === "hello") {
+        theirName = clean(d.name, 20) || "Guest";
+        addNote(theirName + " joined");
+      } else if (d.type === "msg") {
+        var body = clean(d.text, 1000);
+        if (body) { $("typing").textContent = ""; addMessage(false, theirName, body, d.t); }
+      } else if (d.type === "typing") {
+        $("typing").textContent = d.on ? theirName + " is typing…" : "";
+      }
+    });
+    c.on("close", function () {
+      addNote(theirName + " left");
+      conn = null; $("typing").textContent = "";
+      setStatus(isHost ? "Waiting for the other person" : "Disconnected", isHost ? "" : "off");
+      if (isHost) $("invite").style.display = "";
+      refreshControls();
+    });
+    c.on("error", function () { addNote("Connection problem."); });
+  }
+
+  function startPeer(id, onReady) {
+    if (typeof Peer === "undefined") { showErr("Could not load the chat library. Check your connection."); return; }
+    peer = new Peer(id, { debug: 0 });
+    peer.on("open", onReady);
+    peer.on("error", function (e) {
+      if (e.type === "unavailable-id" && isHost) { peer.destroy(); hostRoom(); return; }
+      if (e.type === "peer-unavailable") { showErr("No room with that code. Check it and try again."); resetPeer(); return; }
+      if (e.type === "network" || e.type === "server-error" || e.type === "socket-error" || e.type === "socket-closed") {
+        setStatus("Server unreachable", "off");
+      }
+      if (!$("chatView").hidden && $("chatView").style.display === "none") showErr("Could not connect: " + e.type);
+    });
+  }
+  function resetPeer() {
+    try { if (conn) conn.close(); } catch (e) {}
+    try { if (peer) peer.destroy(); } catch (e) {}
+    peer = null; conn = null;
+    showStart();
+  }
+
+  function getName() {
+    myName = clean($("nick").value, 20);
+    if (!myName) { showErr("Enter a nickname first."); $("nick").focus(); return false; }
+    try { localStorage.setItem("chat-nick", myName); } catch (e) {}
+    showErr(""); return true;
+  }
+
+  function hostRoom() {
+    isHost = true; code = makeCode();
+    setStatus("Starting…");
+    startPeer(PREFIX + code, function () {
+      showChat(); setStatus("Waiting for the other person");
+      peer.on("connection", function (c) {
+        if (conn && conn.open) { c.on("open", function () { c.send({ type: "full" }); setTimeout(function () { c.close(); }, 300); }); return; }
+        wire(c);
+      });
+      refreshControls();
+    });
+  }
+  function joinRoom(c0) {
+    var c = clean(c0, 6).toUpperCase();
+    if (c.length !== 6) { showErr("The code has 6 characters."); return; }
+    isHost = false; code = c;
+    setStatus("Connecting…");
+    startPeer(undefined, function () {
+      var cn = peer.connect(PREFIX + code, { reliable: true });
+      showChat(); wire(cn);
+      setTimeout(function () {
+        if (!(conn && conn.open) && peer) { showErr("Could not reach that room. Ask the host to keep the page open."); resetPeer(); }
+      }, 15000);
+    });
+  }
+
+  $("hostBtn").addEventListener("click", function () { if (getName()) hostRoom(); });
+  $("joinBtn").addEventListener("click", function () { if (getName()) joinRoom($("joinCode").value); });
+  $("joinCode").addEventListener("keydown", function (e) { if (e.key === "Enter") $("joinBtn").click(); });
+  $("leave").addEventListener("click", resetPeer);
+
+  $("copyLink").addEventListener("click", function () {
+    var url = location.href.split("#")[0] + "#" + code;
+    function done(ok) { $("copyNote").textContent = ok ? "Copied" : url; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { done(true); }, function () { done(false); });
+    else done(false);
+  });
+
+  $("composer").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var body = clean($("text").value, 1000);
+    if (!body || !conn || !conn.open) return;
+    var t = Date.now();
+    conn.send({ type: "msg", text: body, t: t });
+    addMessage(true, myName, body, t);
+    clearTimeout(typingTimer); conn.send({ type: "typing", on: false });
+    $("text").value = ""; $("text").style.height = "auto"; refreshControls();
+  });
+  $("text").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
+  });
+  $("text").addEventListener("input", function () {
+    var t = $("text"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 120) + "px";
+    refreshControls();
+    if (conn && conn.open) {
+      conn.send({ type: "typing", on: true });
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(function () { if (conn && conn.open) conn.send({ type: "typing", on: false }); }, 2500);
+    }
+  });
+
+  try { $("nick").value = localStorage.getItem("chat-nick") || ""; } catch (e) {}
+  var h = clean(location.hash.replace("#", ""), 6).toUpperCase();
+  if (h.length === 6) { $("joinCode").value = h; $("nick").focus(); }
+})();
+</script>
+</body>
+</html>
